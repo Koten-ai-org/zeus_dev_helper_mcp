@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
 import json
 import logging
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
+from zeus_dev_helper_mcp import observer as observer_mod
 from zeus_dev_helper_mcp.business_rules import NOT_ZEUS_MESSAGE
 from zeus_dev_helper_mcp.checklist import load_checklist, save_checklist
 from zeus_dev_helper_mcp.config import HelperConfig
 from zeus_dev_helper_mcp.observer import inject_observer
+
+_REAL_CLIENT = observer_mod._client_has_observer
 
 _PASSWORD = "super-secret-zeus-pass"
 _MARKER = "zephyr-marker-not-a-result"
@@ -142,6 +147,12 @@ async def lifespan(app):
 async def turn(body):
     return await _runtime.agent.run_turn(body.question)
 """
+
+
+@pytest.fixture(autouse=True)
+def _client_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The edit tests do not need the optional kotenai-zeus-client install."""
+    monkeypatch.setattr(observer_mod, "_client_has_observer", lambda: True)
 
 
 @pytest.fixture
@@ -427,20 +438,53 @@ def test_non_zeus_path_writes_nothing(cfg: HelperConfig, tmp_path: Path) -> None
     assert not (notes / "main.py").exists()
 
 
+def _hide_zeus_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in list(sys.modules):
+        if key == "zeus_client" or key.startswith("zeus_client."):
+            monkeypatch.delitem(sys.modules, key, raising=False)
+    real_import = builtins.__import__
+
+    def blocked(
+        name: str,
+        globals: dict | None = None,
+        locals: dict | None = None,
+        fromlist: tuple = (),
+        level: int = 0,
+    ):
+        if name == "zeus_client" or name.startswith("zeus_client."):
+            existing = sys.modules.get(name)
+            if existing is not None:
+                return existing
+            raise ImportError(name)
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", blocked)
+
+
+def test_client_gate_follows_the_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    _hide_zeus_client(monkeypatch)
+    assert _REAL_CLIENT() is False
+    package = types.ModuleType("zeus_client")
+    api = types.ModuleType("zeus_client.api")
+    obs = types.ModuleType("zeus_client.api.observer")
+
+    class _Observer:
+        pass
+
+    obs.Observer = _Observer  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "zeus_client", package)
+    monkeypatch.setitem(sys.modules, "zeus_client.api", api)
+    monkeypatch.setitem(sys.modules, "zeus_client.api.observer", obs)
+    assert _REAL_CLIENT() is True
+
+
 def test_client_without_observer_writes_nothing(
     cfg: HelperConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import zeus_client
-
     app = _zeus(tmp_path / "beer", _BEER_MAIN, password=_PASSWORD)
     before = (app / "main.py").read_bytes()
     config_before = (app / "config.json").read_bytes()
-
-    class _Bare:
-        pass
-
-    monkeypatch.setattr(zeus_client, "ZeusRuntime", _Bare)
-    monkeypatch.setitem(sys.modules, "zeus_client.api.observer", None)
+    monkeypatch.setattr(observer_mod, "_client_has_observer", lambda: False)
     out = _inject(cfg, tmp_path, app_dir=str(app))
     assert out["ok"] is False
     assert out["failure_class"] == "observer_unavailable"

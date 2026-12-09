@@ -116,14 +116,6 @@ def inject_observer(
         return _retarget(chosen)
     root = chosen.root
     kind = chosen.sample
-    if not _client_has_observer():
-        return _flags(
-            ok=False,
-            failure_class="observer_unavailable",
-            app_dir=str(root),
-            sample=kind,
-            next_action=_UNAVAILABLE_NEXT,
-        )
     parsed = _parse_events(events)
     if parsed is None:
         return _flags(
@@ -132,6 +124,14 @@ def inject_observer(
             app_dir=str(root),
             sample=kind,
             next_action=_EVENT_NEXT,
+        )
+    if not _client_has_observer():
+        return _flags(
+            ok=False,
+            failure_class="observer_unavailable",
+            app_dir=str(root),
+            sample=kind,
+            next_action=_UNAVAILABLE_NEXT,
         )
     modules = _modules(root)
     if _already_registered(modules):
