@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.14
+
+### Added
+- **[ZDM-63](https://kotenai.atlassian.net/browse/ZDM-63)** `inject_observer` registers the ZCP-142 read-only L0 observer on the runtime an existing Zeus app reuses for `rt.agent.run_turn`. The walk starts at `.agent.run_turn`, follows that name through a returned name, and stops at `ZeusRuntime` or `ZeusRuntime.from_config`, or at the call that captures a function containing that construction. The call is inserted after the Zeus, LLM, and catalog ports are assigned, and before the earliest `run_turn` in that function. Direct find, get, and search are left alone. `config.json` is not written. A second call, a non-Zeus path, a Direct-only app, an unknown event, and a helper process that cannot import `zeus_client.api.observer.Observer` write nothing. `events` is a subset of the nine crawl names, or `on_any`. The handler logs telemetry fields only. The core tool cap is 18.
+
 ## 0.7.13
 
 ### Added
