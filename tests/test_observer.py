@@ -91,7 +91,8 @@ def startup():
 """
 _TRAVEL_FACTORY = """
 def build_runtime():
-    rt = _ObservedRuntime(cfg, secrets=secrets, catalog=catalog)
+    jobs = HttpxJobRuntime(host)
+    rt = ZeusRuntime(cfg, secrets=secrets, catalog=catalog)
     rt.services.zeus = HttpxZeusPort(endpoint=rt.config.zeus, secrets=secrets)
     rt.services.llm = OpenAICompatibleLlmClient(config=rt.config.llm, secrets=secrets)
     rt.services.catalog = catalog
@@ -110,6 +111,19 @@ async def answer(question):
     rt.services.llm = OpenAICompatibleLlmClient(config=rt.config.llm)
     rt.services.catalog = FsCatalogStore(root=chat_dir)
     return await rt.agent.run_turn(question)
+"""
+_TWO_TURNS = """
+async def answer(question):
+    rt = ZeusRuntime.from_config(_ROOT / "config.json", profile="development")
+    rt.services.zeus = HttpxZeusPort(endpoint=rt.config.zeus)
+    rt.services.llm = OpenAICompatibleLlmClient(config=rt.config.llm)
+    rt.services.catalog = FsCatalogStore(root=chat_dir)
+    await rt.agent.run_turn(
+        question,
+        settings=cfg.settings,
+        chat_id=chat_id,
+    )
+    await rt.agent.run_turn(question)
 """
 _LIFESPAN = """
 async def _wire_runtime(rt):
@@ -322,7 +336,10 @@ def test_travel_registers_in_async_runner(cfg: HelperConfig, tmp_path: Path) -> 
     runner_text = runner.read_text(encoding="utf-8")
     startup = _fn_source(runner_text, "startup")
     assert startup.index("build_runtime()") < startup.index("register_observer(_runtime)")
-    assert "register_observer" not in factory.read_text(encoding="utf-8")
+    factory_text = factory.read_text(encoding="utf-8")
+    assert "HttpxJobRuntime" in factory_text
+    assert "register_observer" not in factory_text
+    assert "register_observer(jobs)" not in runner_text
     assert "register_observer" not in search.read_text(encoding="utf-8")
     assert "register_observer" not in _fn_source(runner_text, "get_runtime")
     assert (app / "config.json").read_bytes() == config_before
@@ -359,6 +376,18 @@ def test_lifespan_registers_after_ports(cfg: HelperConfig, tmp_path: Path) -> No
     assert lifespan.index("_wire_runtime(rt)") < lifespan.index("register_observer(rt)")
     assert "register_observer" not in _fn_source(text, "turn")
     assert "register_observer" not in _fn_source(text, "_wire_runtime")
+
+
+def test_earliest_run_turn_is_the_insert_point(cfg: HelperConfig, tmp_path: Path) -> None:
+    app = _zeus(tmp_path / "api", _TWO_TURNS)
+    out = _inject(cfg, tmp_path, app_dir=str(app))
+    text = (app / "main.py").read_text(encoding="utf-8")
+    body = _fn_source(text, "answer")
+    assert out["written"] is True
+    assert body.count("run_turn") == 2
+    assert body.index("rt.services.catalog =") < body.index("register_observer(rt)")
+    assert body.index("register_observer(rt)") < body.index("run_turn")
+    assert body.index("settings=cfg.settings") < body.index("await rt.agent.run_turn(question)")
 
 
 def test_direct_only_app_is_wire_required(cfg: HelperConfig, tmp_path: Path) -> None:
@@ -445,7 +474,10 @@ def test_missing_app_asks_and_writes_nothing(cfg: HelperConfig, tmp_path: Path) 
     assert out["ok"] is False
     assert out["failure_class"] == "app_required"
     assert out["ask_user"]
-    assert "observer" in out["ask_user"][0]["question"]
+    assert out["ask_user"][0]["question"] == "Which directory should receive the observer?"
+    assert "inject_observer" in out["next_action"]
+    assert "business rule" not in out["next_action"]
+    assert "inject_business_rules" not in out["next_action"]
     assert out["written"] is False
     assert not (tmp_path / "config.json").exists()
 

@@ -104,7 +104,14 @@ def inject_observer(
 ) -> dict[str, Any]:
     """Register ``rt.observer`` on the resolved app. Does not call Zeus."""
     work = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
-    chosen = _resolve(cfg, app_dir=app_dir, sample=sample, cwd=work)
+    chosen = _resolve(
+        cfg,
+        app_dir=app_dir,
+        sample=sample,
+        cwd=work,
+        subject="observer",
+        tool="inject_observer",
+    )
     if isinstance(chosen, dict):
         return _retarget(chosen)
     root = chosen.root
@@ -218,15 +225,19 @@ def _already_registered(modules: list[_Mod]) -> bool:
 
 
 def _choose_anchor(modules: list[_Mod]) -> _Anchor | None:
-    fn_index: dict[str, list[_Fn]] = {}
+    """The assignment that produces the object ``.agent.run_turn`` uses.
+
+    Follow that name through a returned name, and into the function that
+    assigned it. Stop at ``ZeusRuntime`` / ``ZeusRuntime.from_config``, or at
+    the call that captures a function containing that construction. Do not
+    walk into the constructor body.
+    """
+    index: dict[str, list[_Fn]] = {}
     for mod in modules:
         for fn in mod.functions:
-            fn_index.setdefault(fn.node.name, []).append(fn)
-    ctor_names = {
-        fn.node.name
-        for mod in modules
-        for fn in mod.functions
-        if _is_constructor_fn(fn.node)
+            index.setdefault(fn.node.name, []).append(fn)
+    constructors = {
+        fn.node.name for fns in index.values() for fn in fns if _fn_constructs_zeus(fn)
     }
     found: list[_Anchor] = []
     for mod in modules:
@@ -238,180 +249,119 @@ def _choose_anchor(modules: list[_Mod]) -> _Anchor | None:
                     root = _run_turn_root(call)
                     if not root:
                         continue
-                    anchor = _trace_name(
-                        fn_index, ctor_names, fn, root, call.lineno, seen=set()
-                    )
+                    anchor = _resolve_name(index, constructors, fn, root, call.lineno, seen=set())
                     if anchor is not None:
                         found.append(anchor)
     if not found:
         return None
-    return min(found, key=_rank)
+    return min(found, key=lambda item: (str(item.path), item.stmt.lineno, item.variable))
 
 
-def _trace_name(
-    fn_index: dict[str, list[_Fn]],
-    ctor_names: set[str],
+def _resolve_name(
+    index: dict[str, list[_Fn]],
+    constructors: set[str],
     fn: _Fn,
     name: str,
     before: int,
-    seen: set[str],
+    seen: set[tuple[int, str]],
 ) -> _Anchor | None:
+    key = (id(fn.node), name)
+    if key in seen:
+        return None
+    seen.add(key)
     assign = _latest_assign(fn, name, before)
     if assign is not None:
-        return _trace_value(fn_index, ctor_names, fn, assign[0], assign[1], seen)
-    return _trace_global(fn_index, ctor_names, name, seen)
+        return _from_assigned(index, constructors, fn, assign[0], assign[1], seen)
+    return _from_other_assignment(index, constructors, name, seen)
 
 
-def _trace_value(
-    fn_index: dict[str, list[_Fn]],
-    ctor_names: set[str],
+def _from_assigned(
+    index: dict[str, list[_Fn]],
+    constructors: set[str],
     fn: _Fn,
     stmt: ast.stmt,
     value: ast.AST,
-    seen: set[str],
+    seen: set[tuple[int, str]],
 ) -> _Anchor | None:
     if isinstance(value, ast.Name):
-        return _trace_name(fn_index, ctor_names, fn, value.id, stmt.lineno, seen)
+        return _resolve_name(index, constructors, fn, value.id, stmt.lineno, seen)
     if not isinstance(value, ast.Call):
         return None
     var = _assigned_name(stmt)
+    if _is_zeus_runtime_call(value) and var:
+        return _Anchor(fn.path, fn, stmt, var)
     callee = _simple_call_name(value)
-    direct = _is_direct_runtime_call(value) or (callee is not None and callee in ctor_names)
-    if direct and var:
+    if callee and callee in constructors and var:
         return _Anchor(fn.path, fn, stmt, var)
     if not callee:
         return None
-    entered = _enter(fn_index, ctor_names, callee, seen)
-    if isinstance(entered, _Anchor):
-        return entered
-    if entered == "fresh" and var:
-        return _Anchor(fn.path, fn, stmt, var)
+    for target in index.get(callee, ()):
+        returned = _returned_name(target)
+        if not returned:
+            continue
+        found = _resolve_name(
+            index, constructors, target, returned, _return_lineno(target, returned), seen
+        )
+        if found is not None:
+            return found
     return None
 
 
-def _enter(
-    fn_index: dict[str, list[_Fn]],
-    ctor_names: set[str],
-    callee: str,
-    seen: set[str],
-) -> _Anchor | str | None:
-    """Keeper assignment, or ``fresh`` when the callee returns a new runtime."""
-    if callee in seen:
-        return None
-    seen = set(seen)
-    seen.add(callee)
-    keepers: list[_Anchor] = []
-    fresh = False
-    for fn in fn_index.get(callee, ()):
-        local = _ctor_anchors(fn, ctor_names)
-        if local:
-            keepers.extend(local)
-            continue
-        returned = _returned_keepers(fn_index, ctor_names, fn, seen)
-        if returned:
-            keepers.extend(returned)
-            continue
-        if _returns_fresh(fn, ctor_names):
-            fresh = True
-    if keepers:
-        return min(keepers, key=_rank)
-    if fresh:
-        return "fresh"
-    return None
-
-
-def _returned_keepers(
-    fn_index: dict[str, list[_Fn]],
-    ctor_names: set[str],
-    fn: _Fn,
-    seen: set[str],
-) -> list[_Anchor]:
-    found: list[_Anchor] = []
-    for ret in _returns(fn):
-        value = ret.value
-        if not isinstance(value, ast.Name):
-            continue
-        assign = _latest_assign(fn, value.id, ret.lineno)
-        if assign is not None:
-            traced = _trace_value(fn_index, ctor_names, fn, assign[0], assign[1], seen)
-            if traced is not None:
-                found.append(traced)
-            continue
-        traced = _trace_global(fn_index, ctor_names, value.id, seen)
-        if traced is not None:
-            found.append(traced)
-    return found
-
-
-def _trace_global(
-    fn_index: dict[str, list[_Fn]],
-    ctor_names: set[str],
+def _from_other_assignment(
+    index: dict[str, list[_Fn]],
+    constructors: set[str],
     name: str,
-    seen: set[str],
+    seen: set[tuple[int, str]],
 ) -> _Anchor | None:
-    if name in seen:
-        return None
-    seen = set(seen)
-    seen.add(name)
+    """Assignment of ``name`` in another function. One name, no ranking."""
     found: list[_Anchor] = []
-    for fns in fn_index.values():
+    for fns in index.values():
         for fn in fns:
+            if (id(fn.node), name) in seen:
+                continue
             for stmt, value in _assignments(fn):
                 if _assigned_name(stmt) != name:
                     continue
-                if isinstance(value, ast.Call) and (
-                    _is_direct_runtime_call(value) or _simple_call_name(value) in ctor_names
-                ):
-                    found.append(_Anchor(fn.path, fn, stmt, name))
-                    continue
-                if isinstance(value, ast.Name):
-                    traced = _trace_name(
-                        fn_index, ctor_names, fn, value.id, stmt.lineno, seen
-                    )
-                    if traced is not None:
-                        found.append(traced)
+                traced = _from_assigned(index, constructors, fn, stmt, value, seen)
+                if traced is not None:
+                    found.append(traced)
     if not found:
         return None
-    return min(found, key=_rank)
+    return min(found, key=lambda item: (str(item.path), item.stmt.lineno, item.variable))
 
 
-def _ctor_anchors(fn: _Fn, ctor_names: set[str]) -> list[_Anchor]:
-    found: list[_Anchor] = []
-    for stmt, value in _assignments(fn):
-        if not isinstance(value, ast.Call):
-            continue
-        if not (
-            _is_direct_runtime_call(value) or _simple_call_name(value) in ctor_names
-        ):
-            continue
-        var = _assigned_name(stmt)
-        if var:
-            found.append(_Anchor(fn.path, fn, stmt, var))
-    return found
-
-
-def _returns_fresh(fn: _Fn, ctor_names: set[str]) -> bool:
-    for ret in _returns(fn):
-        value = ret.value
-        if not isinstance(value, ast.Call):
-            continue
-        if _is_direct_runtime_call(value):
-            return True
-        if _simple_call_name(value) in ctor_names:
-            return True
+def _fn_constructs_zeus(fn: _Fn) -> bool:
+    for stmt in _iter_stmts(fn.node.body):
+        for call in _iter_calls(stmt):
+            if _is_zeus_runtime_call(call):
+                return True
     return False
 
 
-def _rank(anchor: _Anchor) -> tuple[int, str, int]:
-    if anchor.fn.node.name == "_runtime":
-        score = 0
-    elif anchor.path.name == "async_runner.py":
-        score = 1
-    elif not _fn_has_run_turn(anchor.fn):
-        score = 2
-    else:
-        score = 3
-    return (score, str(anchor.path), anchor.stmt.lineno)
+def _is_zeus_runtime_call(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id == "ZeusRuntime"
+    if isinstance(func, ast.Attribute) and func.attr == "from_config":
+        base = func.value
+        return isinstance(base, ast.Name) and base.id == "ZeusRuntime"
+    return False
+
+
+def _returned_name(fn: _Fn) -> str | None:
+    found: str | None = None
+    for ret in _returns(fn):
+        if isinstance(ret.value, ast.Name):
+            found = ret.value.id
+    return found
+
+
+def _return_lineno(fn: _Fn, name: str) -> int:
+    line = fn.node.lineno
+    for ret in _returns(fn):
+        if isinstance(ret.value, ast.Name) and ret.value.id == name:
+            line = ret.lineno
+    return line
 
 
 def _edit(anchor: _Anchor, events: tuple[str, ...]) -> str | None:
@@ -464,19 +414,24 @@ def _insert_point(
 
 
 def _first_run_turn_stmt(fn: ast.AST, after: int) -> ast.stmt | None:
-    best: ast.stmt | None = None
-    best_span: int | None = None
+    """Innermost statement that contains the earliest ``run_turn`` after ``after``."""
+    earliest: int | None = None
+    containing: list[ast.stmt] = []
     for stmt in _iter_stmts(fn.body):
         if stmt.lineno <= after:
             continue
-        if not any(_is_run_turn(call) for call in _iter_calls(stmt)):
+        call_lines = [call.lineno for call in _iter_calls(stmt) if _is_run_turn(call)]
+        if not call_lines:
             continue
-        end = stmt.end_lineno or stmt.lineno
-        span = end - stmt.lineno
-        if best_span is None or span < best_span:
-            best = stmt
-            best_span = span
-    return best
+        call_at = min(call_lines)
+        if earliest is None or call_at < earliest:
+            earliest = call_at
+            containing = [stmt]
+        elif call_at == earliest:
+            containing.append(stmt)
+    if not containing:
+        return None
+    return min(containing, key=lambda stmt: (stmt.end_lineno or stmt.lineno) - stmt.lineno)
 
 
 def _port_statement(
@@ -630,22 +585,6 @@ def _flags(
 
 def _retarget(result: dict[str, Any]) -> dict[str, Any]:
     out = dict(result)
-    if out.get("failure_class") == "app_required":
-        asks = []
-        for row in out.get("ask_user") or []:
-            if not isinstance(row, dict):
-                asks.append(row)
-                continue
-            copied = dict(row)
-            question = copied.get("question")
-            if isinstance(question, str):
-                copied["question"] = question.replace("business rule", "observer")
-            asks.append(copied)
-        out["ask_user"] = asks
-        action = str(out.get("next_action") or "")
-        out["next_action"] = action.replace("business rule", "observer").replace(
-            "inject_business_rules", "inject_observer"
-        )
     out["written"] = False
     out["injected"] = False
     out["wire_required"] = False
@@ -676,35 +615,15 @@ def _find_fn(tree: ast.AST, original: ast.AST) -> ast.FunctionDef | ast.AsyncFun
     return None
 
 
-def _is_constructor_fn(fn: ast.AST) -> bool:
-    for stmt in _iter_stmts(fn.body):
-        for call in _iter_calls(stmt):
-            if _is_direct_runtime_call(call):
-                return True
-    return False
-
-
-def _is_direct_runtime_call(call: ast.Call) -> bool:
-    func = call.func
-    if isinstance(func, ast.Name):
-        return func.id == "ZeusRuntime" or func.id.endswith("Runtime")
-    if isinstance(func, ast.Attribute) and func.attr == "from_config":
-        base = func.value
-        if isinstance(base, ast.Name):
-            return base.id == "ZeusRuntime" or base.id.endswith("Runtime")
-    return False
-
-
-def _fn_has_run_turn(fn: _Fn) -> bool:
-    return any(_is_run_turn(node) for node in ast.walk(fn.node) if isinstance(node, ast.Call))
-
-
 def _has_run_turn(tree: ast.AST) -> bool:
     return any(_is_run_turn(node) for node in ast.walk(tree) if isinstance(node, ast.Call))
 
 
 def _is_run_turn(node: ast.Call) -> bool:
-    return isinstance(node.func, ast.Attribute) and node.func.attr == "run_turn"
+    func = node.func
+    if not isinstance(func, ast.Attribute) or func.attr != "run_turn":
+        return False
+    return isinstance(func.value, ast.Attribute) and func.value.attr == "agent"
 
 
 def _run_turn_root(call: ast.Call) -> str | None:
