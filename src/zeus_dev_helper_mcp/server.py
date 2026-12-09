@@ -89,6 +89,7 @@ from zeus_dev_helper_mcp.mcp_compat import (
     register_tool,
 )
 from zeus_dev_helper_mcp.motion import recommend_motion as recommend_motion_impl
+from zeus_dev_helper_mcp.observer import inject_observer as inject_observer_impl
 from zeus_dev_helper_mcp.prereqs import load_prereqs, public_prereqs, save_prereqs
 from zeus_dev_helper_mcp.process_login import (
     load_process_login as load_process_login_impl,
@@ -297,6 +298,9 @@ INSTRUCTIONS = (
     "call again with app_dir or sample. wire_required means the app builds "
     "ClientSettings itself. Pass settings.rules into that constructor. The tool "
     "writes config.json only. "
+    "When the user asks to register the read-only L0 observer, call inject_observer; "
+    "it edits the reused runtime before rt.agent.run_turn, does not write config.json, "
+    "and the app must be restarted. "
     "After 5.1+5.2 green: data-plane and multi-agent are handoffs only. "
     "A one-scope catalog page does not take handoff_to_multi as the next build step. "
     "A job hint is two or more Zeus URLs, two or more scopes, or a report wait of "
@@ -1489,6 +1493,28 @@ def inject_business_rules(
         rules=rules,
         remove=remove,
         replace=replace,
+    )
+
+
+def inject_observer(
+    app_dir: str = "",
+    sample: str = "",
+    events: list[str] | None = None,
+) -> dict[str, Any]:
+    """Register the read-only L0 observer on the current Zeus app.
+
+    Omit app_dir and sample to use the current directory when it is a Zeus app,
+    otherwise the checklist sample. ask_user means ask and wait, then call again.
+    An explicit path that is not a Zeus app returns not_a_zeus_app and does not
+    write. events is a subset of the nine crawl names, or on_any. This tool
+    edits the runtime registration before run_turn and does not write config.json.
+    Restart the app after a write.
+    """
+    return inject_observer_impl(
+        _cfg(),
+        app_dir=app_dir,
+        sample=sample,
+        events=events,
     )
 
 
