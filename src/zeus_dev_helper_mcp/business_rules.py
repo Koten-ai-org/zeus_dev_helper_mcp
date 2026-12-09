@@ -261,6 +261,8 @@ def _resolve(
     app_dir: str,
     sample: str,
     cwd: Path,
+    subject: str = "business rule",
+    tool: str = "inject_business_rules",
 ) -> _ChosenApp | dict[str, Any]:
     explicit = app_dir.strip()
     if explicit:
@@ -276,10 +278,10 @@ def _resolve(
     if named:
         kind = _normalize_sample(named)
         if kind is None:
-            return _ask(cfg, sample=named)
+            return _ask(cfg, sample=named, subject=subject, tool=tool)
         root = _dir_for_sample(cfg, kind)
         if root is None:
-            return _ask(cfg, sample=kind, missing=True)
+            return _ask(cfg, sample=kind, missing=True, subject=subject, tool=tool)
         if not _is_zeus_app(root):
             return _not_zeus(root)
         return _ChosenApp(root.resolve(), kind)
@@ -290,7 +292,7 @@ def _resolve(
     current = _checklist_app(cfg)
     if current is not None:
         return current
-    return _ask(cfg)
+    return _ask(cfg, subject=subject, tool=tool)
 
 
 def _ask(
@@ -298,6 +300,8 @@ def _ask(
     *,
     sample: str = "",
     missing: bool = False,
+    subject: str = "business rule",
+    tool: str = "inject_business_rules",
 ) -> dict[str, Any]:
     options = [
         {"label": kind, "description": str(path)}
@@ -305,16 +309,16 @@ def _ask(
     ]
     if options and not missing:
         question: dict[str, Any] = {
-            "question": "Which app should receive the business rule?",
+            "question": f"Which app should receive the {subject}?",
             "options": options,
         }
-        detail = "The selected label is sample on the next inject_business_rules call."
+        detail = f"The selected label is sample on the next {tool} call."
     else:
         question = {
-            "question": "Which directory should receive the business rule?",
+            "question": f"Which directory should receive the {subject}?",
             "prompt": "Path to the Zeus app",
         }
-        detail = "Pass that path as app_dir on the next inject_business_rules call."
+        detail = f"Pass that path as app_dir on the next {tool} call."
     if missing and sample:
         detail = f"No directory is recorded for {sample}. {detail}"
     return {
@@ -323,7 +327,7 @@ def _ask(
         "sample": sample,
         "ask_user": [question],
         "next_action": (
-            f"Ask where the business rule should go. {HOST_FORM} {detail} "
+            f"Ask where the {subject} should go. {HOST_FORM} {detail} "
             "A path that is not a Zeus app is not used."
         ),
     }
