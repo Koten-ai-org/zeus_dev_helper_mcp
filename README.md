@@ -1,6 +1,6 @@
 # Zeus Dev Helper MCP
 
-<!-- mcp-name: io.github.koten-ai/zeus-dev-helper -->
+<!-- mcp-name: io.github.Koten-ai-org/zeus-dev-helper -->
 
 Stdio MCP server that coaches a coding agent and a human to a first successful Zeus Client app turn.
 
@@ -9,7 +9,7 @@ This is not a data-plane MCP. It does not run Explore/Verify verbs on your behal
 | | |
 | --- | --- |
 | **Package** | `zeus-dev-helper-mcp` |
-| **Registry name** | `io.github.koten-ai/zeus-dev-helper` |
+| **Registry name** | `io.github.Koten-ai-org/zeus-dev-helper` |
 | **Transport** | stdio |
 | **Python** | 3.11+ |
 | **MCP SDK** | `mcp` (`FastMCP` on 1.x / `MCPServer` on 2.x) |
@@ -257,7 +257,7 @@ pytest -q
 
 ## MCP Registry
 
-Official registry name: `io.github.koten-ai/zeus-dev-helper`. The registry hosts metadata only; the install artifact is the PyPI package `zeus-dev-helper-mcp`.
+Official registry name: `io.github.Koten-ai-org/zeus-dev-helper`. The registry hosts metadata only; the install artifact is the PyPI package `zeus-dev-helper-mcp`.
 
 ## License
 

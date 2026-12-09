@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.15
+
+### Fixed
+- The MCP Registry server name is `io.github.Koten-ai-org/zeus-dev-helper`. The GitHub organization rename left `server.json` on `io.github.koten-ai/zeus-dev-helper`, which the registry rejects.
+
 ## 0.7.14
 
 ### Added

@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.koten-ai/zeus-dev-helper",
+  "name": "io.github.Koten-ai-org/zeus-dev-helper",
   "title": "Zeus Dev Helper",
   "description": "Coach first Zeus Client app to green (stdio MCP).",
-  "version": "0.7.14",
+  "version": "0.7.15",
   "websiteUrl": "https://docs.koten.ai/zeus-client/dev-helper-mcp",
   "repository": {
     "url": "https://github.com/Koten-ai-org/zeus_dev_helper_mcp",
@@ -14,7 +14,7 @@
     {
       "registryType": "pypi",
       "identifier": "zeus-dev-helper-mcp",
-      "version": "0.7.14",
+      "version": "0.7.15",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

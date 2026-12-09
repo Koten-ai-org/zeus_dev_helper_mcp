@@ -33,7 +33,7 @@ concurrency:
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PYPI_PACKAGE: zeus-dev-helper-mcp
-  MCP_SERVER_NAME: io.github.koten-ai/zeus-dev-helper
+  MCP_SERVER_NAME: io.github.Koten-ai-org/zeus-dev-helper
 
 jobs:
   test:

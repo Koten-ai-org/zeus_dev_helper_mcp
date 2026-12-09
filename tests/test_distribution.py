@@ -9,7 +9,7 @@ from pathlib import Path
 from zeus_dev_helper_mcp import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_NAME = "io.github.koten-ai/zeus-dev-helper"
+MCP_NAME = "io.github.Koten-ai-org/zeus-dev-helper"
 PYPI_NAME = "zeus-dev-helper-mcp"
 
 
