@@ -519,6 +519,16 @@ def _function_source(events: tuple[str, ...]) -> str:
         bind = "".join(
             f"    rt.observer.on({name!r}, _on_observer_event)\n" for name in events
         )
+    logger = (
+        '    log = logging.getLogger("zeus.observer")\n'
+        "    log.setLevel(logging.INFO)\n"
+        "    if not log.handlers:\n"
+        "        handler = logging.StreamHandler()\n"
+        "        handler.setLevel(logging.INFO)\n"
+        '        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))\n'
+        "        log.addHandler(handler)\n"
+        "    log.propagate = False\n"
+    )
     return (
         "\n"
         "def register_observer(rt):\n"
@@ -539,8 +549,9 @@ def _function_source(events: tuple[str, ...]) -> str:
         "                elif isinstance(value, (list, tuple)):\n"
         "                    value = list(value)\n"
         "                fields[key] = value\n"
-        '        logging.getLogger("zeus.observer").info("%s %s", event, fields)\n'
+        '        log.info("%s %s", event, fields)\n'
         "\n"
+        f"{logger}"
         f"{bind}\n"
     )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import builtins
 import copy
+import io
 import json
 import logging
 import sys
@@ -280,7 +281,7 @@ def test_run_turn_app_is_registered_once(cfg: HelperConfig, tmp_path: Path) -> N
 
 
 def test_handler_logs_telemetry_and_does_not_touch_arguments(
-    cfg: HelperConfig, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    cfg: HelperConfig, tmp_path: Path
 ) -> None:
     app = _zeus(tmp_path / "beer", _BEER_MAIN)
     _inject(cfg, tmp_path, app_dir=str(app), events=["tool_call_planned", "zeus_result"])
@@ -288,6 +289,14 @@ def test_handler_logs_telemetry_and_does_not_touch_arguments(
     handler_src = _fn_source(text, "register_observer")
     for banned in ("print", "Observer(", '["args"]', '["answer"]', '["password"]', "session_id"):
         assert banned not in handler_src
+    setup_line = 'log = logging.getLogger("zeus.observer")'
+    info_line = 'log.info("%s %s", event, fields)'
+    assert setup_line in handler_src
+    assert info_line in handler_src
+    event_fn = handler_src.index("def _on_observer_event")
+    bound = handler_src.index("rt.observer.on(")
+    assert handler_src.index(setup_line) < bound
+    assert info_line in handler_src[event_fn:bound]
     ns: dict[str, object] = {}
     exec(compile(text, str(app / "main.py"), "exec"), ns)  # noqa: S102
     rt = _Rt()
@@ -306,7 +315,13 @@ def test_handler_logs_telemetry_and_does_not_touch_arguments(
         "round": 1,
     }
     snapshot = copy.deepcopy(payload)
-    caplog.set_level(logging.INFO, logger="zeus.observer")
+    log = logging.getLogger("zeus.observer")
+    assert log.level == logging.INFO
+    assert len(log.handlers) == 1
+    assert isinstance(log.handlers[0], logging.StreamHandler)
+    assert log.propagate is False
+    buffer = io.StringIO()
+    log.handlers[0].setStream(buffer)
     assert [event for event, _handler in rt.observer.handlers] == [
         "tool_call_planned",
         "zeus_result",
@@ -314,7 +329,7 @@ def test_handler_logs_telemetry_and_does_not_touch_arguments(
     for _event, handler in rt.observer.handlers:
         handler("tool_call_planned", payload)  # type: ignore[operator]
     assert payload == snapshot
-    logged = caplog.text
+    logged = buffer.getvalue()
     assert "tool_call_planned" in logged
     assert "req-9" in logged
     assert "find" in logged
