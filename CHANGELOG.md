@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.16
+
+### Fixed
+- **ZDM-64** `inject_observer` sets `zeus.observer` to INFO, attaches one stderr `StreamHandler` when that logger has none, and sets `propagate` to false before `rt.observer.on`. The handler logs the event name and telemetry fields with `log.info`. A beer app under Uvicorn keeps those lines.
+
 ## 0.7.15
 
 ### Fixed
